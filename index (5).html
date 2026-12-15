@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WATCH PARTY — Sala compartida</title>
+<style>
+:root{color-scheme:dark;--bg:#080b12;--panel:#111827;--line:#263244;--muted:#9aa8ba;--accent:#7c5cff;--accent2:#20d6c2}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#17213b 0,#080b12 55%);color:#f5f7fb;font:15px/1.45 system-ui,Segoe UI,Arial}
+header{padding:18px 5vw;border-bottom:1px solid #263244;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{font-weight:900;letter-spacing:2px;font-size:19px}.brand span{color:var(--accent2)}
+.status{font-size:12px;color:var(--muted)}main{max-width:1200px;margin:24px auto;padding:0 16px}
+.layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(280px,.8fr);gap:16px}
+.panel{background:rgba(17,24,39,.92);border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 16px 50px #0005}
+.player{background:#030509;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center;position:relative}
+.player iframe,.player video{width:100%;height:100%;border:0;background:#000}.empty{text-align:center;color:var(--muted);padding:25px}.empty b{display:block;color:#fff;font-size:19px;margin-bottom:7px}
+.controls{padding:16px}.section-title{font-weight:800;margin:0 0 10px}
+input,button{font:inherit;border-radius:11px}input{width:100%;background:#080d17;border:1px solid #344258;color:white;padding:13px;outline:none}input:focus{border-color:var(--accent)}
+button{border:0;padding:12px 15px;color:white;background:var(--accent);font-weight:750;cursor:pointer}button.secondary{background:#263449}button.teal{background:#087e79}
+.row{display:flex;gap:9px}.row input{flex:1;min-width:0}.hint{color:var(--muted);font-size:12px;margin-top:8px}
+.roombar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}.pill{background:#1b2940;border:1px solid #344258;padding:7px 11px;border-radius:999px;font-size:12px;color:#c8d5e8}
+.chat{display:flex;flex-direction:column;min-height:520px;height:100%}.chathead{padding:16px;border-bottom:1px solid var(--line);font-weight:800}.messages{padding:14px;display:flex;flex-direction:column;gap:10px;overflow:auto;flex:1;min-height:330px;max-height:500px}
+.msg{background:#1d2a3e;border-radius:12px;padding:9px 11px;max-width:92%;overflow-wrap:anywhere}.msg small{display:block;color:#a9b9ce;font-size:11px;margin-bottom:3px}.system{color:#9eacc0;text-align:center;font-size:12px}
+.chatinput{padding:12px;border-top:1px solid var(--line)}.chatinput .row button{white-space:nowrap}
+.bottom{color:#8795a9;font-size:12px;text-align:center;margin:20px 0}
+@media(max-width:800px){.layout{grid-template-columns:1fr}.chat{min-height:420px}.messages{max-height:360px;min-height:260px}header{padding:15px 16px}}
+</style>
+</head>
+<body>
+<header><div class="brand">WATCH<span>PARTY</span></div><div class="status" id="connection">● Sin conectar a una sala</div></header>
+<main>
+  <div class="roombar">
+    <span class="pill" id="roomLabel">Sala: todavía no creada</span>
+    <button id="createBtn">Crear sala</button>
+    <button class="secondary" id="copyBtn">Copiar invitación</button>
+  </div>
+  <div class="layout">
+    <section class="panel">
+      <div class="player" id="player"><div class="empty"><b>Tu pantalla de reproducción</b>Crea una sala o entra con el enlace que te compartieron.</div></div>
+      <div class="controls">
+        <p class="section-title">Pega el enlace del contenido</p>
+        <div class="row"><input id="mediaUrl" type="url" placeholder="https://… (YouTube, OneDrive, video directo, etc.)"><button id="loadBtn">Reproducir</button></div>
+        <div class="hint" id="controlHint">El creador de la sala controla el enlace y la reproducción. Los invitados pueden conversar por el chat.</div>
+      </div>
+    </section>
+    <aside class="panel chat">
+      <div class="chathead">Chat de la sala <span class="status" id="people">· 0 conectados</span></div>
+      <div class="messages" id="messages"><div class="system">Los mensajes aparecerán aquí cuando entren a la sala.</div></div>
+      <div class="chatinput"><div class="row"><input id="nickname" maxlength="22" placeholder="Tu nombre" value="Invitado"><input id="chatText" placeholder="Escribe un mensaje…" maxlength="500"><button id="sendBtn">Enviar</button></div></div>
+    </aside>
+  </div>
+  <p class="bottom">Comparte el enlace de invitación para ver y conversar en la misma sala. Usa únicamente contenido al que tengas derecho de acceso.</p>
+</main>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let peer=null, connections=[], isHost=false, roomCode=null, currentUrl='';
+const params=new URLSearchParams(location.search);
+function say(text){const d=document.createElement('div');d.className='system';d.textContent=text;$('messages').appendChild(d);$('messages').scrollTop=$('messages').scrollHeight}
+function message(name,text){const d=document.createElement('div');d.className='msg';const s=document.createElement('small');s.textContent=name;const t=document.createElement('div');t.textContent=text;d.append(s,t);$('messages').appendChild(d);$('messages').scrollTop=$('messages').scrollHeight}
+function setStatus(t){$('connection').textContent='● '+t}
+function updatePeople(){$('people').textContent='· '+(connections.length+(isHost?1:0))+' conectados'}
+function setHostControls(){
+ const allowed=isHost;
+ $('mediaUrl').disabled=!allowed;
+ $('loadBtn').disabled=!allowed;
+ $('mediaUrl').placeholder=allowed?'https://… (YouTube, OneDrive, video directo, etc.)':'Solo el anfitrión puede elegir el contenido';
+ $('loadBtn').title=allowed?'Reproducir enlace':'Control exclusivo del anfitrión';
+}
+function sendAll(data){connections.forEach(c=>{if(c.open)c.send(data)})}
+function attach(conn){
+ connections.push(conn);updatePeople();
+ conn.on('data',data=>{
+  if(data.type==='chat'){message(data.name||'Invitado',data.text||'');if(isHost)connections.forEach(other=>{if(other!==conn&&other.open)other.send(data)})}
+  if(data.type==='media' && !isHost){loadMedia(data.url,false)}
+  if(data.type==='sync' && isHost)syncAction(data.action,false);
+  if(data.type==='hello'&&isHost&&currentUrl)conn.send({type:'media',url:currentUrl});
+ });
+ conn.on('close',()=>{connections=connections.filter(x=>x!==conn);updatePeople();say('Una persona salió de la sala.')});
+ conn.on('error',()=>say('Se perdió una conexión.'));
+}
+function createRoom(){
+ if(!window.Peer){say('No se pudo cargar el servicio de conexión.');return}
+ roomCode=Math.random().toString(36).slice(2,8).toUpperCase();isHost=true;setHostControls();
+ peer=new Peer('watchparty-'+roomCode);
+ peer.on('open',()=>{const url=new URL(location.href);url.searchParams.set('room',roomCode);history.replaceState({},'',url);$('roomLabel').textContent='Sala: '+roomCode;setStatus('Sala creada · esperando invitados');say('Sala creada. Comparte el enlace de invitación.');updatePeople()});
+ peer.on('connection',conn=>{attach(conn);conn.on('open',()=>conn.send({type:'hello'}));});
+ peer.on('error',e=>{say('Error de conexión: '+e.type);setStatus('Error de conexión')});
+}
+function joinRoom(code){
+ if(!window.Peer){say('No se pudo cargar el servicio de conexión.');return}
+ roomCode=code.toUpperCase();isHost=false;setHostControls();
+ peer.on('open',()=>{const conn=peer.connect('watchparty-'+roomCode,{reliable:true});conn.on('open',()=>{attach(conn);conn.send({type:'hello'});$('roomLabel').textContent='Sala: '+roomCode;setStatus('Conectado a la sala');say('Te uniste a la sala '+roomCode);updatePeople()});conn.on('error',()=>say('No se pudo entrar. Verifica que la sala siga abierta.'))});
+ peer.on('error',e=>{say('No se pudo conectar: '+e.type);setStatus('Sin conexión')});
+}
+function youtubeId(url){try{const u=new URL(url);if(u.hostname.includes('youtu.be'))return u.pathname.slice(1);if(u.hostname.includes('youtube.com'))return u.searchParams.get('v')||u.pathname.split('/').filter(Boolean).pop()}catch(e){}return null}
+function loadMedia(url,broadcast=true){
+ try{new URL(url)}catch(e){say('Pega un enlace válido que comience con https://');return}
+ currentUrl=url;$('mediaUrl').value=url;const box=$('player');box.innerHTML='';
+ const yt=youtubeId(url);
+ if(yt){const iframe=document.createElement('iframe');iframe.src='https://www.youtube-nocookie.com/embed/'+encodeURIComponent(yt)+'?enablejsapi=1&autoplay=1';iframe.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';iframe.allowFullscreen=true;box.appendChild(iframe)}
+ else if(/\.(mp4|webm|ogg)(\?.*)?$/i.test(url)){const v=document.createElement('video');v.src=url;v.controls=true;v.autoplay=true;v.playsInline=true;box.appendChild(v);v.addEventListener('play',()=>{if(isHost&&broadcast)sendAll({type:'sync',action:'play'})});v.addEventListener('pause',()=>{if(isHost&&broadcast)sendAll({type:'sync',action:'pause'})})}
+ else {const iframe=document.createElement('iframe');iframe.src=url;iframe.allow='autoplay; fullscreen; picture-in-picture; encrypted-media';iframe.allowFullscreen=true;box.appendChild(iframe)}
+ if(broadcast&&isHost)sendAll({type:'media',url});
+}
+function syncAction(action,broadcast=true){const v=$('player').querySelector('video');if(v){if(action==='play')v.play().catch(()=>{});if(action==='pause')v.pause()}if(broadcast&&isHost)sendAll({type:'sync',action})}
+$('createBtn').onclick=createRoom;
+$('copyBtn').onclick=async()=>{const u=new URL(location.href);if(roomCode)u.searchParams.set('room',roomCode);else if(params.get('room'))u.searchParams.set('room',params.get('room'));else{say('Primero crea una sala.');return}try{await navigator.clipboard.writeText(u.toString());say('Enlace de invitación copiado.')}catch(e){prompt('Copia este enlace:',u.toString())}};
+$('loadBtn').onclick=()=>loadMedia($('mediaUrl').value.trim());
+$('sendBtn').onclick=sendChat;$('chatText').addEventListener('keydown',e=>{if(e.key==='Enter')sendChat()});
+function sendChat(){const text=$('chatText').value.trim();if(!text)return;const name=$('nickname').value.trim()||'Invitado';message(name,text);const data={type:'chat',name,text};if(isHost)sendAll(data);else if(connections[0]?.open)connections[0].send(data);$('chatText').value=''}
+if(params.get('room'))joinRoom(params.get('room'));else setHostControls();
+</script>
+</body>
+</html>
